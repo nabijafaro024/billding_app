@@ -12,28 +12,41 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Locate project folder
+      - name: Extract Negaresh project ZIP
         id: project
         shell: bash
         run: |
-          if [ -f package.json ]; then
-            DIR="."
-          elif [ -f negaresh_apk_ready/package.json ]; then
-            DIR="negaresh_apk_ready"
-          else
-            FILE=$(find . -maxdepth 4 -type f -name package.json -not -path '*/node_modules/*' | head -n 1)
-            if [ -z "$FILE" ]; then
-              echo "package.json was not found in the repository" >&2
-              exit 1
-            fi
-            DIR=$(dirname "$FILE")
+          ZIP_FILE="$(find "$GITHUB_WORKSPACE" -type f -name 'negaresh-apk-ready.zip' -print -quit)"
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Could not find negaresh-apk-ready.zip in the repository" >&2
+            echo "Files in repository:" >&2
+            find "$GITHUB_WORKSPACE" -maxdepth 3 -type f | head -80 >&2
+            exit 1
           fi
-          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
-          echo "Using project directory: $DIR"
-          test -f "$DIR/app/build.gradle.kts" || { echo "Android app/build.gradle.kts was not found in $DIR" >&2; exit 1; }
+
+          DEST="$RUNNER_TEMP/negaresh-project"
+          mkdir -p "$DEST"
+          unzip -q "$ZIP_FILE" -d "$DEST"
+
+          PACKAGE_FILE="$(find "$DEST" -type f -name package.json -not -path '*/node_modules/*' -print -quit)"
+          if [ -z "$PACKAGE_FILE" ]; then
+            echo "package.json was not found inside the ZIP" >&2
+            find "$DEST" -maxdepth 4 -type f | head -100 >&2
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$PACKAGE_FILE")"
+          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "Android app/build.gradle.kts was not found in $PROJECT_DIR" >&2
+            exit 1
+          fi
+
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Extracted project to: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -48,6 +61,8 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
       - name: Install web dependencies
         working-directory: ${{ steps.project.outputs.dir }}
@@ -57,7 +72,7 @@ jobs:
         working-directory: ${{ steps.project.outputs.dir }}
         run: npm run build
 
-      - name: Package web app into Android assets
+      - name: Copy web app into Android assets
         working-directory: ${{ steps.project.outputs.dir }}
         run: |
           mkdir -p app/src/main/assets/www
