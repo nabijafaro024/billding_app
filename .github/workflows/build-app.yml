@@ -15,11 +15,30 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
+      - name: Locate project folder
+        id: project
+        shell: bash
+        run: |
+          if [ -f package.json ]; then
+            DIR="."
+          elif [ -f negaresh_apk_ready/package.json ]; then
+            DIR="negaresh_apk_ready"
+          else
+            FILE=$(find . -maxdepth 4 -type f -name package.json -not -path '*/node_modules/*' | head -n 1)
+            if [ -z "$FILE" ]; then
+              echo "package.json was not found in the repository" >&2
+              exit 1
+            fi
+            DIR=$(dirname "$FILE")
+          fi
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "Using project directory: $DIR"
+          test -f "$DIR/app/build.gradle.kts" || { echo "Android app/build.gradle.kts was not found in $DIR" >&2; exit 1; }
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -29,40 +48,30 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.3.1'
 
       - name: Install web dependencies
+        working-directory: ${{ steps.project.outputs.dir }}
         run: npm install --no-audit --no-fund
 
       - name: Build web app
+        working-directory: ${{ steps.project.outputs.dir }}
         run: npm run build
 
       - name: Package web app into Android assets
+        working-directory: ${{ steps.project.outputs.dir }}
         run: |
           mkdir -p app/src/main/assets/www
           cp -R dist/. app/src/main/assets/www/
 
-      - name: Create debug signing key
-        run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-
       - name: Build debug APK
+        working-directory: ${{ steps.project.outputs.dir }}
         run: gradle --no-daemon :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Negaresh-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
           
