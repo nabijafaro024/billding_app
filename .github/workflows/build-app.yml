@@ -2,6 +2,8 @@ name: Build Negaresh APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ main ]
 
 permissions:
   contents: read
@@ -10,18 +12,14 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout source
         uses: actions/checkout@v4
-
-      - name: Extract prepared Android project
-        run: |
-          unzip -q negaresh-apk-ready.zip -d /tmp/negaresh-source
-          cp -a /tmp/negaresh-source/negaresh_apk_ready/. .
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -34,23 +32,37 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build web app
-        run: |
-          npm ci
-          npm run build
+      - name: Install web dependencies
+        run: npm install --no-audit --no-fund
 
-      - name: Copy web app into Android assets
+      - name: Build web app
+        run: npm run build
+
+      - name: Package web app into Android assets
         run: |
           mkdir -p app/src/main/assets/www
           cp -R dist/. app/src/main/assets/www/
 
-      - name: Build APK
+      - name: Create debug signing key
+        run: |
+          keytool -genkeypair -v \
+            -keystore debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Negaresh-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
           
